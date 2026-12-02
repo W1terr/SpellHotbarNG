@@ -15,6 +15,25 @@ namespace GridInventory
 		std::atomic<std::int64_t>        hoveredAt{ 0 };  // steady_clock ticks
 		std::atomic<bool>                asked{ false };  // Grid Inventory called us at least once
 
+		// Grid Inventory's services (what its window shows next to the player's items), from its kMsgHostReady
+		std::atomic<const GridInvAPI::HostServices*> services{ nullptr };
+
+		// Unfiltered listener for Grid Inventory's messages: only its own 4CC types (type numbers belong to the sender)
+		void OnApiMessage(SKSE::MessagingInterface::Message* a_message)
+		{
+			if (!a_message || a_message->type != GridInvAPI::kMsgHostReady || a_message->dataLen < sizeof(GridInvAPI::HostReady)) {
+				return;
+			}
+			const auto ready = static_cast<const GridInvAPI::HostReady*>(a_message->data);
+			if (!ready || ready->abiVersion != GridInvAPI::kABIVersion || !ready->services ||
+				ready->services->structSize < sizeof(GridInvAPI::HostServices)) {
+				logs::warn("Grid Inventory: unknown host services version, its loot / barter windows can't be told apart");
+				return;
+			}
+			services = ready->services;
+			logs::info("Grid Inventory: host services received (loot / barter windows hide the bar)");
+		}
+
 		std::int64_t Now()
 		{
 			return std::chrono::steady_clock::now().time_since_epoch().count();
@@ -191,10 +210,23 @@ namespace GridInventory
 		}
 	}
 
+	void RegisterListener()
+	{
+		if (const auto messaging = SKSE::GetMessagingInterface()) {
+			messaging->RegisterListener(nullptr, OnApiMessage);
+		}
+	}
+
 	bool MenuOpen()
 	{
 		const auto ui = RE::UI::GetSingleton();
 		return ui && ui->IsMenuOpen(kMenuName);
+	}
+
+	bool PartnerOpen()
+	{
+		const auto host = services.load();
+		return host && host->PartnerKind && MenuOpen() && host->PartnerKind() != GridInvAPI::kPartnerNone;
 	}
 
 	RE::TESForm* Hovered()

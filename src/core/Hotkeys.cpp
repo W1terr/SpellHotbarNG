@@ -44,6 +44,10 @@ namespace Hotkeys
 			if (a_key >= slots.data() && a_key < slots.data() + slots.size()) {
 				return Setting{ kSlotsSection, std::format("Slot_{}_Key", a_key - slots.data() + 1) };
 			}
+			const auto& firsts = a_settings.slotFirstKeys;
+			if (a_key >= firsts.data() && a_key < firsts.data() + firsts.size()) {
+				return Setting{ kSlotsSection, std::format("Slot_{}_First_Key", a_key - firsts.data() + 1) };
+			}
 			const auto& modifiers = a_settings.modifierKeys;
 			if (a_key >= modifiers.data() && a_key < modifiers.data() + modifiers.size()) {
 				return Setting{ kExtraBarsSection, std::format("Extra_Bar_{}_Key", a_key - modifiers.data() + 1) };
@@ -89,6 +93,10 @@ namespace Hotkeys
 		void ForEachKey(S& a_settings, bool a_inUse, Func a_func)
 		{
 			for (int i = 0; i < kMaxSlots; ++i) {
+				// a key combo's first key (only listed when it is set)
+				if (!a_inUse || (a_settings.slotCombos && i < a_settings.slotCount && a_settings.slotFirstKeys[i] != Keys::kNone)) {
+					a_func(a_settings.slotFirstKeys[i]);
+				}
 				if (!a_inUse || i < a_settings.slotCount) {
 					a_func(a_settings.slotKeys[i]);
 				}
@@ -396,6 +404,25 @@ namespace Hotkeys
 			label = label.empty() ? AtlasName(pad->input) : std::format("{} / {}", label, AtlasName(pad->input));
 		}
 		return label;
+	}
+
+	std::string SlotLabel(const Settings& a_settings, int a_slot, bool a_short)
+	{
+		auto key = Label(a_settings, a_settings.slotKeys[a_slot]);
+		if (!a_settings.slotCombos || a_settings.slotFirstKeys[a_slot] == Keys::kNone || key.empty()) {
+			return key;
+		}
+		auto first = Label(a_settings, a_settings.slotFirstKeys[a_slot]);
+		if (!a_short) {
+			return std::format("{} + {}", first, key);
+		}
+		// on the slot: "LT+Up" instead of "LT + DPad Up"
+		for (auto* text : { &first, &key }) {
+			if (text->starts_with("DPad ")) {
+				text->erase(0, 5);
+			}
+		}
+		return std::format("{}+{}", first, key);
 	}
 
 	std::string ExtraBarLabel(const Settings& a_settings, int a_bar)

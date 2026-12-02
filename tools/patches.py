@@ -186,7 +186,33 @@ CIRI_ABILITIES = {
     },
 }
 
-COMPAT_PATCHES = [ORDINATOR_VANCIAN_MAGIC, CIRI_ABILITIES]
+# Path of Sorcery - Magic Perk Overhaul (Nexus 6660, also in Nolvus), Alteration perk "Blood Mage": the perk makes
+# spells cost no magicka, and IMP_BloodToPower (on the ability effect IMP_MGEF_ALT_BloodMageAb) charges health in
+# HandleSpellCast(spell) for MRh/MLh_SpellFire_Event, with the spell equipped in that hand; concentration spells keep
+# draining until CastStop / InterruptCast. Hotbar casts fire neither, so they cost nothing: the DLL calls
+# HandleSpellCast itself (the script's own cost, perks and skill XP) and OnAnimationEvent(player, "CastStop").
+PATH_OF_SORCERY_BLOOD_MAGE = {
+    "name": "Path of Sorcery - Blood Mage",
+    "folder": "Path of Sorcery - Blood Mage",
+    "plugin": "PathOfSorcery.esp",
+    "description": "For \"Path of Sorcery - Magic Perk Overhaul\": with the Blood Mage perk, spells cast from the hotbar "
+                   "cost health like normal casts (without this they were free) and give skill experience. "
+                   "Needs Path of Sorcery installed.",
+    "compat": {
+        "name": "Path of Sorcery - Blood Mage",
+        "castScripts": [
+            {
+                "plugin": "PathOfSorcery.esp",
+                "activeEffect": "0x000895",
+                "script": "IMP_BloodToPower",
+                "onCast": "HandleSpellCast",
+                "stopEvent": "CastStop",
+            },
+        ],
+    },
+}
+
+COMPAT_PATCHES = [ORDINATOR_VANCIAN_MAGIC, CIRI_ABILITIES, PATH_OF_SORCERY_BLOOD_MAGE]
 
 
 def build_compat_patch(patch: dict, out_dir: Path) -> int:

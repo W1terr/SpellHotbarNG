@@ -41,15 +41,39 @@ inline constexpr int kReadyPotionSlot = -3;
 
 inline bool IsReadySlot(int a_slot) { return a_slot == kReadySpellSlot || a_slot == kReadyPotionSlot; }
 
+// Kinds of weapons a weapon bar can be for (kNone: the bar is for one weapon)
+enum class WeaponKind : std::uint8_t
+{
+	kNone = 0,
+	kOneHanded,
+	kTwoHanded,
+	kBow,
+	kCrossbow,
+	kStaff,
+
+	kTotal
+};
+
+// A bar of its own for a weapon or a kind of weapons: while it's equipped, the bar takes the main bar's place
+struct WeaponBar
+{
+	RE::FormID                         weapon{ 0 };  // one weapon (any copy of it), or 0 for `kind`
+	WeaponKind                         kind{ WeaponKind::kNone };
+	std::array<SlotBinding, kMaxSlots> slots{};
+};
+
 // Slot bindings belong to the character, so they are stored in the SKSE co-save.
 // Profiles can optionally carry them as plugin-relative form ids.
 namespace Bindings
 {
-	SlotBinding&       Get(Page a_page, int a_slot);
-	RE::TESForm*       GetForm(Page a_page, int a_slot);
-	void               Set(Page a_page, int a_slot, RE::FormID a_form, Hand a_hand = Hand::kAuto);
-	void               Clear(Page a_page, int a_slot);
-	void               ClearAll();
+	SlotBinding& Get(Page a_page, int a_slot);
+	void         Set(Page a_page, int a_slot, RE::FormID a_form, Hand a_hand = Hand::kAuto);
+	void         Clear(Page a_page, int a_slot);
+	void         ClearAll();  // every slot of the main and extra bars and the ready slots (not the weapon bars)
+
+	// The slot's item. A used up drink of a family (SunHelm's "Waterskin 3/3", "2/3", ...) gives the one of the family
+	// the slot uses now.
+	RE::TESForm* GetForm(Page a_page, int a_slot);
 
 	// Option "Unfavoriting removes it from the bar": a bound spell, item, power or shout that stops being a favorite
 	// leaves the bar, like a vanilla favorites hotkey. Call every frame.
@@ -67,7 +91,8 @@ namespace Bindings
 
 	// Bind from a menu (like SpellHotbar2): the same form again cycles its hand right -> left -> both -> right, or
 	// clears the slot for forms without a hand. With "Gear sets in slots" a weapon / armor on a slot holding that
-	// kind is added to its set, and the same item again leaves the set.
+	// kind is added to its set, and the same item again leaves the set. A one-handed weapon's cycle then gets a third
+	// step when 2 copies are owned: a set with it twice, one in each hand.
 	MenuBind BindFromMenu(Page a_page, int a_slot, RE::TESForm* a_form);
 
 	// Every item of the slot: `form` and then a gear set's others (form ids, nothing for an empty slot)
@@ -91,8 +116,28 @@ namespace Bindings
 	// Oblivion style: spells / scrolls for the cast key, potions for the potion key
 	bool FitsReadySlot(int a_slot, const RE::TESForm* a_form);
 
+	// ---- weapon bars (Specific Hotbar page). Their slots are Get(WeaponBarPage(i), slot) like every other page.
+
+	std::vector<WeaponBar>& WeaponBars();
+	Page                    WeaponBarPage(int a_index);
+	int                     WeaponBarIndex(Page a_page);  // -1 for other pages
+	WeaponKind              KindOfWeapon(const RE::TESObjectWEAP* a_weapon);
+
+	// Adds a bar for a weapon (a_weapon) or a kind (a_weapon 0); an existing one's index if there is one
+	int  AddWeaponBar(RE::FormID a_weapon, WeaponKind a_kind);
+	void RemoveWeaponBar(int a_index);
+
+	// The page the main bar shows: the weapon bar of a weapon in the player's hands (right hand first; a weapon's own
+	// bar before its kind's), else Page::kMain
+	Page MainPage();
+
+	// The main bar, the extra bars and every weapon bar
+	std::vector<Page> AllPages();
+
 	json ToJson();
 	void FromJson(const json& a_json);
+	json WeaponBarsToJson();
+	void WeaponBarsFromJson(const json& a_json);
 
 	void RegisterSerialization();
 }

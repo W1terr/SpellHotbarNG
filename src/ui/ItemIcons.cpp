@@ -796,6 +796,7 @@ namespace ItemIcons
 		case RE::FormType::Armor:
 		case RE::FormType::Ammo:
 		case RE::FormType::Light:
+		case RE::FormType::Misc:
 			return true;
 		default:
 			return false;

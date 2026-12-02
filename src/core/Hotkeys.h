@@ -18,6 +18,10 @@ namespace Hotkeys
 	// input Hotkey Atlas moved it to. Empty for no key. Render thread only (translated text).
 	std::string Label(const Settings& a_settings, const std::uint32_t& a_key);
 
+	// What uses a slot: its key, or "first key + key" with key combos for slots. a_short: compact for the slot's
+	// corner ("LT+Up").
+	std::string SlotLabel(const Settings& a_settings, int a_slot, bool a_short = false);
+
 	// What switches to an extra bar: its key, or "first key + key" in key combo mode
 	std::string ExtraBarLabel(const Settings& a_settings, int a_bar);
 

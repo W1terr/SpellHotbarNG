@@ -1,3 +1,4 @@
+#include "casting/Actions.h"
 #include "casting/CastAnim.h"
 #include "casting/SpellTiming.h"
 #include "core/Bindings.h"
@@ -29,6 +30,7 @@ namespace UI
 		constexpr const char* kHandNames[] = { "Hand|Auto", "Hand|Right", "Hand|Left", "Hand|Both" };  // order of Hand
 		constexpr const char* kKeyModeNames[] = { "Cast right away", "Equip", "Oblivion style" };       // order of KeyMode
 		constexpr const char* kPictureSourceNames[] = { "All", "Spell Hotbar NG", "SpellHotbar2 icon packs" };  // icon picker filter
+		constexpr const char* kWeaponKindNames[] = { "One-handed weapons", "Two-handed weapons", "Bows", "Crossbows", "Staves" };  // WeaponKind from kOneHanded
 		constexpr const char* kIconStyleNames[] = { "Spell Hotbar icons", "Inventory icons for items", "Inventory icons for everything" };  // order of IconStyle
 
 		// Translated texts of a fixed list (combo items)
@@ -114,10 +116,13 @@ namespace UI
 			}
 		}
 
-		// modifier pages only exist while their modifier is enabled
+		// modifier pages only exist while their modifier is enabled, weapon bars while they're in the list
 		bool PageEnabled(const Settings& a_settings, Page a_page)
 		{
-			return a_page == Page::kMain || a_settings.modifierEnabled[static_cast<int>(a_page) - static_cast<int>(Page::kModifier1)];
+			if (IsWeaponBar(a_page)) {
+				return Bindings::WeaponBarIndex(a_page) >= 0;
+			}
+			return a_page == Page::kMain || (IsExtraBar(a_page) && a_settings.modifierEnabled[static_cast<int>(a_page) - static_cast<int>(Page::kModifier1)]);
 		}
 
 		void IconImage(RE::TESForm* a_form, float a_size)
@@ -520,15 +525,29 @@ namespace UI
 								"controller buttons all work."));
 			if (Button(Id("Remove all keys", "removeAllKeys").c_str())) {
 				s.slotKeys.fill(0);
+				s.slotFirstKeys.fill(0);
 				Changed(true);
 			}
+			Changed(Checkbox(Id("Key combos for slots", "slotCombos").c_str(), &s.slotCombos));
+			Help("On: each slot can also have a first key. The slot then works only while you hold that key,\n"
+				 "like LT + D-pad up, so a controller gets many more slots. The same key alone can be another slot.\n"
+				 "Leave the first key at - for a slot that uses its key alone.\n"
+				 "The first key also reaches the game, unless \"Slot keys only use the hotbar\" is on.");
 
-			if (BeginTable("##slotkeys", 4, ImGuiTableFlags_SizingFixedFit)) {
+			// with combos each cell is "Slot 1  [first key] + [key]": fewer per row
+			if (BeginTable("##slotkeys", s.slotCombos ? 2 : 4, ImGuiTableFlags_SizingFixedFit)) {
 				for (int i = 0; i < s.slotCount; ++i) {
 					TableNextColumn();
 					AlignTextToFramePadding();
 					Text("%s", F("Slot {}", i + 1).c_str());
 					SameLine();
+					if (s.slotCombos) {
+						KeyButton(std::format("slotFirst{}", i).c_str(), &s.slotFirstKeys[i]);
+						SameLine();
+						AlignTextToFramePadding();
+						Text("+");
+						SameLine();
+					}
 					KeyButton(std::format("slot{}", i).c_str(), &s.slotKeys[i]);
 				}
 				EndTable();
@@ -675,6 +694,7 @@ namespace UI
 			Help("On: putting a weapon or armor on a slot that already has one adds it to that slot instead of\n"
 				 "replacing it: up to 2 one-handed weapons (the first goes in the right hand, the second in the left)\n"
 				 "or up to 4 armor pieces. Putting the same item there again takes it out of the set.\n"
+				 "A one-handed weapon you have 2 of can go in both hands: on a slot with it in the left hand, put it there once more.\n"
 				 "The slot key then equips the whole set, or takes it off when all of it is worn.\n"
 				 "Off: a new item replaces what's on the slot.");
 			Changed(Checkbox(Id("Slot keys only use the hotbar", "blockGameInput").c_str(), &s.blockGameInput));
@@ -689,6 +709,9 @@ namespace UI
 		{
 			if (a_page == Page::kMain) {
 				return T("Main bar");
+			}
+			if (const auto weaponBar = Bindings::WeaponBarIndex(a_page); weaponBar >= 0) {
+				return WeaponBarName(Bindings::WeaponBars()[weaponBar]);
 			}
 			const int bar = static_cast<int>(a_page) - static_cast<int>(Page::kModifier1);
 			const auto key = Hotkeys::ExtraBarLabel(a_settings, bar);
@@ -712,6 +735,14 @@ namespace UI
 				}
 				if (BeginTabItem(std::format("{}###page{}", PageTabLabel(s, page), p).c_str())) {
 					bindingsPage = p;
+					EndTabItem();
+				}
+			}
+			// the weapon bars of the Specific Hotbar page
+			for (int i = 0; i < static_cast<int>(Bindings::WeaponBars().size()); ++i) {
+				const auto page = Bindings::WeaponBarPage(i);
+				if (BeginTabItem(std::format("{}###page{}", PageTabLabel(s, page), static_cast<int>(page)).c_str())) {
+					bindingsPage = static_cast<int>(page);
 					EndTabItem();
 				}
 			}
@@ -739,7 +770,11 @@ namespace UI
 							"Other items are removed that way. Clear removes anything."));
 		Spacing();
 
-		const auto  page = static_cast<Page>(bindingsPage);
+		const auto page = static_cast<Page>(bindingsPage);
+		if (const auto weaponBar = Bindings::WeaponBarIndex(page); weaponBar >= 0) {
+			TextColored(kGold, "%s", F("Used instead of the main bar while this is in your hand: {}", WeaponBarName(Bindings::WeaponBars()[weaponBar])).c_str());
+			Spacing();
+		}
 		const float iconSize = GetFrameHeight() * 1.3f;
 		const auto  handNames = Translated(kHandNames);
 		const float handWidth = TextWidth({ handNames[0], handNames[1], handNames[2], handNames[3] }) + GetFrameHeight() +
@@ -767,7 +802,8 @@ namespace UI
 				Text("%d", slot + 1);
 				TableNextColumn();
 				AlignTextToFramePadding();
-				Text("%s", KeyLabel(s.slotKeys[slot]).c_str());
+				const auto slotKey = Hotkeys::SlotLabel(s, slot);
+				Text("%s", slotKey.empty() ? "-" : slotKey.c_str());
 
 				TableNextColumn();
 				IconImage(form, iconSize);
@@ -908,9 +944,9 @@ namespace UI
 				add(spell);
 			}
 			std::erase_if(forms, [](RE::TESForm* a_form) { return !Bindings::IsBindable(a_form); });  // abilities, diseases...
-			for (int page = 0; page < kPageCount; ++page) {
+			for (const auto page : Bindings::AllPages()) {
 				for (int slot = 0; slot < kMaxSlots; ++slot) {
-					add(Bindings::GetForm(static_cast<Page>(page), slot));
+					add(Bindings::GetForm(page, slot));
 				}
 			}
 			add(Bindings::GetForm(Page::kMain, kReadySpellSlot));
@@ -1139,9 +1175,9 @@ namespace UI
 		std::unordered_set<RE::FormID> FormsOnBar()
 		{
 			std::unordered_set<RE::FormID> out;
-			for (int page = 0; page < kPageCount; ++page) {
+			for (const auto page : Bindings::AllPages()) {
 				for (int slot = 0; slot < kMaxSlots; ++slot) {
-					if (const auto form = Bindings::GetForm(static_cast<Page>(page), slot)) {
+					if (const auto form = Bindings::GetForm(page, slot)) {
 						out.insert(form->GetFormID());
 					}
 				}
@@ -1328,5 +1364,263 @@ namespace UI
 		}
 		Spacing();
 		TextDisabled("%s", F("Profiles are saved in {} (with Mod Organizer 2: in the overwrite folder).", Profiles::Dir().make_preferred().string()).c_str());
+	}
+	std::string WeaponBarName(const WeaponBar& a_bar)
+	{
+		if (a_bar.weapon) {
+			const auto weapon = RE::TESForm::LookupByID(a_bar.weapon);
+			return weapon ? FormLabel(weapon) : std::format("{:08X}", a_bar.weapon);
+		}
+		const auto kind = static_cast<int>(a_bar.kind) - static_cast<int>(WeaponKind::kOneHanded);
+		return kind >= 0 && kind < static_cast<int>(std::size(kWeaponKindNames)) ? T(kWeaponKindNames[kind]) : "?";
+	}
+
+	namespace
+	{
+		// ---- specific hotbar ----------------------------------------------------------------
+
+		char                    weaponSearch[128]{};
+		std::string             weaponSearched{ "\x01" };
+		std::vector<RE::FormID> weaponResults;  // loaded weapons whose names hold weaponSearch
+		char                    pickSearch[128]{};
+		int                     pickBar{ -1 };  // the slot a spell is being picked for
+		int                     pickSlot{ -1 };
+
+		const char* KindName(WeaponKind a_kind)
+		{
+			return T(kWeaponKindNames[static_cast<int>(a_kind) - static_cast<int>(WeaponKind::kOneHanded)]);
+		}
+
+		int FindWeaponBar(RE::FormID a_weapon, WeaponKind a_kind)
+		{
+			const auto& bars = Bindings::WeaponBars();
+			for (int i = 0; i < static_cast<int>(bars.size()); ++i) {
+				if (a_weapon ? bars[i].weapon == a_weapon : (bars[i].weapon == 0 && bars[i].kind == a_kind)) {
+					return i;
+				}
+			}
+			return -1;
+		}
+
+		// "Add" for a weapon / kind without a bar, "in the list" for one with
+		void AddBarButton(const std::string& a_label, RE::FormID a_weapon, WeaponKind a_kind)
+		{
+			if (FindWeaponBar(a_weapon, a_kind) >= 0) {
+				TextDisabled("%s", T("in the list"));
+			} else if (SmallButton(a_label.c_str())) {
+				Bindings::AddWeaponBar(a_weapon, a_kind);
+			}
+		}
+
+		void SearchWeapons()
+		{
+			if (weaponSearched == weaponSearch) {
+				return;
+			}
+			weaponSearched = weaponSearch;
+			weaponResults.clear();
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!data || weaponSearched.size() < 2) {
+				return;
+			}
+			std::vector<RE::TESObjectWEAP*> found;
+			for (const auto weapon : data->GetFormArray<RE::TESObjectWEAP>()) {
+				if (weapon && weapon->GetPlayable() && Bindings::KindOfWeapon(weapon) != WeaponKind::kNone && weapon->GetName()[0] &&
+					Contains(weapon->GetName(), weaponSearched)) {
+					found.push_back(weapon);
+					if (found.size() >= 40) {
+						break;
+					}
+				}
+			}
+			std::ranges::sort(found, {}, [](RE::TESObjectWEAP* a_weapon) { return std::string_view(a_weapon->GetName()); });
+			std::ranges::transform(found, std::back_inserter(weaponResults), &RE::TESForm::GetFormID);
+		}
+
+		// a slot of a weapon bar: its picture as a button
+		bool SlotButton(RE::TESForm* a_form, float a_size)
+		{
+			const auto icon = a_form ? Icons::ForForm(a_form) : Icons::Named("BAR_EMPTY");
+			const auto texture = icon.texture ? icon.texture : AtlasTexture(icon.atlas);
+			if (!texture) {
+				return Button("##slot", ImVec2{ a_size, a_size });
+			}
+			const auto channel = [&](int a_shift) { return ((icon.rgb >> a_shift) & 0xFF) / 255.0f; };
+			return ImageButton("##slot", texture, ImVec2{ a_size, a_size }, ImVec2{ icon.u0, icon.v0 }, ImVec2{ icon.u1, icon.v1 },
+				ImVec4{ 0.0f, 0.0f, 0.0f, 0.35f }, ImVec4{ channel(16), channel(8), channel(0), 1.0f });
+		}
+
+		// the spells, powers and shouts the player knows, to put on the slot picked
+		void SpellPicker()
+		{
+			if (!BeginPopup("##pickSpell")) {
+				return;
+			}
+			const auto page = Bindings::WeaponBarPage(pickBar);
+			if (Bindings::WeaponBarIndex(page) < 0 || pickSlot < 0) {
+				CloseCurrentPopup();
+				EndPopup();
+				return;
+			}
+			TextColored(kGold, "%s", F("Pick for slot {}", pickSlot + 1).c_str());
+			SetNextItemWidth(300.0f);
+			InputTextWithHint("##pickSearch", T("Search"), pickSearch, sizeof(pickSearch));
+			const float iconSize = GetFrameHeight();
+			if (BeginChild("##pickList", ImVec2{ 420.0f, 360.0f }, ImGuiChildFlags_Border)) {
+				int shown = 0;
+				for (const auto id : iconForms) {
+					const auto form = RE::TESForm::LookupByID(id);
+					if (!form || !(form->Is(RE::FormType::Spell) || form->Is(RE::FormType::Shout)) || !Actions::IsAvailable(form) ||
+						!Contains(FormLabel(form), pickSearch)) {
+						continue;
+					}
+					++shown;
+					PushID(static_cast<int>(id));
+					IconImage(form, iconSize);
+					SameLine();
+					if (Selectable(std::format("{}  ({})", FormLabel(form), TypeName(form)).c_str())) {
+						Bindings::Get(page, pickSlot) = { id, Hand::kAuto };
+						CloseCurrentPopup();
+					}
+					PopID();
+				}
+				if (shown == 0) {
+					TextDisabled("%s", T("Nothing found."));
+				}
+			}
+			EndChild();
+			EndPopup();
+		}
+	}
+
+	void __stdcall RenderSpecificHotbarPage()
+	{
+		std::scoped_lock lock(Config::Lock());
+		const auto&      s = Config::Get();
+
+		TextWrapped("%s", T("Give a weapon, or a kind of weapon, a hotbar of its own. While it is in your hand, its bar takes the main bar's "
+							"place: the slot keys use its spells. A weapon's own bar wins over its kind's."));
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->Is3DLoaded()) {
+			TextWrapped("%s", T("Load a save to see your spells."));
+			return;
+		}
+		RefreshIconForms();
+
+		SeparatorText(T("In your hands"));
+		const auto right = player->GetEquippedObject(false);
+		for (const bool left : { false, true }) {
+			const auto object = player->GetEquippedObject(left);
+			if (left && object && object == right) {
+				continue;  // a two-handed weapon or a bow: both hands
+			}
+			PushID(left ? 1 : 0);
+			AlignTextToFramePadding();
+			Text("%s", left ? T("Left hand:") : T("Right hand:"));
+			SameLine();
+			const auto weapon = object ? object->As<RE::TESObjectWEAP>() : nullptr;
+			const auto kind = Bindings::KindOfWeapon(weapon);
+			if (kind == WeaponKind::kNone) {
+				TextDisabled("%s", T("no weapon"));
+				PopID();
+				continue;
+			}
+			Text("%s", FormLabel(weapon).c_str());
+			SameLine();
+			PushID("own");
+			AddBarButton(T("Add this weapon"), weapon->GetFormID(), WeaponKind::kNone);
+			PopID();
+			SameLine();
+			TextDisabled("|");
+			SameLine();
+			AddBarButton(F("Add {}", KindName(kind)), 0, kind);
+			PopID();
+		}
+
+		SeparatorText(T("Kinds of weapons"));
+		for (int k = static_cast<int>(WeaponKind::kOneHanded); k < static_cast<int>(WeaponKind::kTotal); ++k) {
+			const auto kind = static_cast<WeaponKind>(k);
+			PushID(k + 100);
+			AlignTextToFramePadding();
+			Text("%s", KindName(kind));
+			SameLine(220.0f);
+			AddBarButton(T("Add"), 0, kind);
+			PopID();
+		}
+
+		SeparatorText(T("Find a weapon"));
+		SetNextItemWidth(260.0f);
+		InputTextWithHint("##weaponSearch", T("part of its name"), weaponSearch, sizeof(weaponSearch));
+		SearchWeapons();
+		if (weaponSearched.size() >= 2 && weaponResults.empty()) {
+			TextDisabled("%s", T("No weapon has that in its name."));
+		}
+		for (const auto id : weaponResults) {
+			const auto weapon = RE::TESForm::LookupByID<RE::TESObjectWEAP>(id);
+			if (!weapon) {
+				continue;
+			}
+			PushID(static_cast<int>(id));
+			AddBarButton(T("Add"), id, WeaponKind::kNone);
+			SameLine();
+			Text("%s", FormLabel(weapon).c_str());
+			SameLine();
+			TextDisabled("%s", KindName(Bindings::KindOfWeapon(weapon)));
+			PopID();
+		}
+
+		SeparatorText(T("Your weapon bars"));
+		auto& bars = Bindings::WeaponBars();
+		if (bars.empty()) {
+			TextDisabled("%s", T("None yet. Add a weapon or a kind of weapon above."));
+			return;
+		}
+		TextWrapped("%s", T("Click a slot to put a spell, power or shout you know on it. Right click empties the slot. Hands and the "
+							"rest: on the Bindings page, in this bar's tab. Spells can also be put on it from the Magic menu while "
+							"the weapon is in your hand."));
+		const auto  active = Bindings::MainPage();
+		const float size = GetFrameHeight() * 1.6f;
+		bool        openPicker = false;
+		for (int i = 0; i < static_cast<int>(bars.size()); ++i) {
+			const auto page = Bindings::WeaponBarPage(i);
+			PushID(i + 1000);
+			const bool open = CollapsingHeader(std::format("{}###weaponBar", WeaponBarName(bars[i])).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+			if (page == active) {
+				SameLine();
+				TextColored(kGold, "%s", T("in use now"));
+			}
+			if (open) {
+				for (int slot = 0; slot < s.slotCount; ++slot) {
+					if (slot % 10 != 0) {
+						SameLine();
+					}
+					PushID(slot);
+					const auto form = Bindings::GetForm(page, slot);
+					if (SlotButton(form, size)) {
+						pickBar = i;
+						pickSlot = slot;
+						pickSearch[0] = '\0';
+						openPicker = true;
+					}
+					if (form && IsItemClicked(ImGuiMouseButton_Right)) {
+						Bindings::Clear(page, slot);
+					}
+					if (IsItemHovered()) {
+						SetTooltip("%s\n%s", F("Slot {}", slot + 1).c_str(), form ? FormLabel(form).c_str() : T("empty"));
+					}
+					PopID();
+				}
+				if (SmallButton(Id("Remove this bar", "removeBar").c_str())) {
+					Bindings::RemoveWeaponBar(i);
+					PopID();
+					break;
+				}
+			}
+			PopID();
+		}
+		if (openPicker) {
+			OpenPopup("##pickSpell");
+		}
+		SpellPicker();
 	}
 }

@@ -10,6 +10,7 @@
 #include "core/Bindings.h"
 #include "core/Config.h"
 #include "core/GridInventory.h"
+#include "core/ItemFamilies.h"
 #include "core/Input.h"
 #include "ui/Icons.h"
 #include "ui/ItemIcons.h"
@@ -58,6 +59,7 @@ namespace
 				VanillaCast::LoadCompat();
 				SpellTiming::Load();
 				SpellTiming::LoadCompat();
+				ItemFamilies::Build();
 			}
 			ItemIcons::Register();
 			if (!UI::Register()) {
@@ -87,5 +89,6 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	Bindings::RegisterSerialization();
 	InstallHooks();
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	GridInventory::RegisterListener();  // other plugins' messages (Grid Inventory's host services)
 	return true;
 }

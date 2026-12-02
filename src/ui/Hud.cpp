@@ -2,6 +2,7 @@
 #include "core/Bindings.h"
 #include "core/Hotkeys.h"
 #include "core/Config.h"
+#include "core/GridInventory.h"
 #include "ui/Framework.h"
 #include "ui/Icons.h"
 #include "core/Input.h"
@@ -321,9 +322,9 @@ namespace UI
 				}
 				was = remaining > 0.0f && total >= kCooldownTextMinTotal;
 			};
-			for (int page = 0; page < kPageCount; ++page) {
+			for (const auto page : Bindings::AllPages()) {
 				for (int slot = 0; slot < a_settings.slotCount; ++slot) {
-					watch(Bindings::GetForm(static_cast<Page>(page), slot));
+					watch(Bindings::GetForm(page, slot));
 				}
 			}
 			watch(Bindings::GetForm(Page::kMain, kReadySpellSlot));
@@ -367,6 +368,12 @@ namespace UI
 			// (a book read from the inventory opens over the Inventory menu, which would show the bar for binding)
 			if (MenuOpen(RE::MainMenu::MENU_NAME) || MenuOpen(RE::LoadingMenu::MENU_NAME) || MenuOpen(RE::FaderMenu::MENU_NAME) ||
 				MenuOpen(RE::RaceSexMenu::MENU_NAME) || MenuOpen(RE::BookMenu::MENU_NAME)) {
+				return std::nullopt;
+			}
+			// never over another inventory: looting a corpse / chest, pickpocketing, trading, giving (these menus stay
+			// unpaused with Skyrim Souls; Grid Inventory shows them in its own window)
+			if (MenuOpen(RE::ContainerMenu::MENU_NAME) || MenuOpen(RE::BarterMenu::MENU_NAME) || MenuOpen(RE::GiftMenu::MENU_NAME) ||
+				GridInventory::PartnerOpen()) {
 				return std::nullopt;
 			}
 
@@ -706,8 +713,15 @@ namespace UI
 			}
 
 			if (!a_key.empty()) {
-				const auto ts = TextSize(st.labelSize, a_key);
-				DrawText(list, st.labelSize, ImVec2{ p1.x - ts.x - size * 0.07f, p1.y - ts.y - size * 0.03f }, a_key, colors.keyLabel, alpha);
+				// a long label (key combo "LT+Up") gets smaller to stay inside the slot
+				auto        fontSize = st.labelSize;
+				auto        ts = TextSize(fontSize, a_key);
+				const float room = size * 0.86f;
+				if (ts.x > room) {
+					fontSize = std::max(7.0f, fontSize * room / ts.x);
+					ts = TextSize(fontSize, a_key);
+				}
+				DrawText(list, fontSize, ImVec2{ p1.x - ts.x - size * 0.07f, p1.y - ts.y - size * 0.03f }, a_key, colors.keyLabel, alpha);
 			}
 		}
 	}
@@ -820,7 +834,7 @@ namespace UI
 				const bool  marked = worn || (form && oblivion && (form == readySpell || form == readyPotion));
 				const bool  casting = castInfo && castInfo->page == a_page && castInfo->slot == slot;
 				DrawSlot(a_style, p0, form, binding.hand, marked, casting ? &*castInfo : nullptr,
-					a_front && settings.showKeyLabels ? Hotkeys::Label(settings, settings.slotKeys[slot]) : std::string{}, &set);
+					a_front && settings.showKeyLabels ? Hotkeys::SlotLabel(settings, slot, true) : std::string{}, &set);
 				if (a_front && ctx->preview && slot == PreviewSlot()) {
 					DrawHighlight(a_style, p0, Geometry(a_style, p0), Color(255, 210, 100, 1.0f), 0.08f);
 				}
@@ -848,14 +862,16 @@ namespace UI
 				float alpha;
 			};
 			std::vector<SmallBar> smallBars;
+			const auto mainPage = Bindings::MainPage();  // a weapon bar in the main bar's place
 			for (int i = 0; i < kPageCount; ++i) {
-				const auto other = static_cast<Page>(i);
+				const bool main = i == 0;
+				const auto other = main ? mainPage : static_cast<Page>(i);
 				const int  bar = i - static_cast<int>(Page::kModifier1);
-				if (other == page || (other != Page::kMain && !alwaysShown(bar))) {
+				if (other == page || (!main && !alwaysShown(bar))) {
 					continue;
 				}
-				if (const float barAlpha = other == Page::kMain ? mainAlpha : alpha; barAlpha > 0.01f) {
-					smallBars.push_back({ other, other == Page::kMain ? -1 : bar, barAlpha });
+				if (const float barAlpha = main ? mainAlpha : alpha; barAlpha > 0.01f) {
+					smallBars.push_back({ other, main ? -1 : bar, barAlpha });
 				}
 			}
 
@@ -925,13 +941,17 @@ namespace UI
 		std::string header;
 		if (ctx->bindMenu) {
 			header = selection ? Lang::F("Press a slot key to bind {}", selection->GetName()) : Lang::T("Select a spell or item, then press a slot key");
-			if (page != Page::kMain) {
+			if (IsExtraBar(page)) {
 				const int bar = static_cast<int>(page) - static_cast<int>(Page::kModifier1);
 				header += "  " + (Input::PageSwitched() ? std::format("[{}]", Lang::F("Extra bar {}", bar + 1)) :
 				                                          Lang::F("[holding {}]", Hotkeys::Label(settings, settings.modifierKeys[bar])));
+			} else if (const auto weaponBar = Bindings::WeaponBarIndex(page); weaponBar >= 0) {
+				header += std::format("  [{}]", WeaponBarName(Bindings::WeaponBars()[weaponBar]));
 			}
-		} else if (settings.showPageName && page != Page::kMain) {
+		} else if (settings.showPageName && IsExtraBar(page)) {
 			header = Hotkeys::ExtraBarLabel(settings, static_cast<int>(page) - static_cast<int>(Page::kModifier1));
+		} else if (const auto weaponBar = settings.showPageName ? Bindings::WeaponBarIndex(page) : -1; weaponBar >= 0) {
+			header = WeaponBarName(Bindings::WeaponBars()[weaponBar]);  // which weapon's bar the keys use
 		}
 		// above the main bar, or while binding with the main bar hidden (Oblivion style) above the small bar
 		const bool aboveMain = mainAlpha > 0.01f;

@@ -169,6 +169,8 @@ namespace Config
 		}
 
 		j["slotKeys"] = s.slotKeys;
+		j["slotCombos"] = s.slotCombos;
+		j["slotFirstKeys"] = s.slotFirstKeys;
 		j["modifierKeys"] = s.modifierKeys;
 		j["modifierEnabled"] = s.modifierEnabled;
 		j["modifierToggle"] = s.modifierToggle;
@@ -264,6 +266,8 @@ namespace Config
 		}
 
 		ReadArray(j, "slotKeys", s.slotKeys);
+		Read(j, "slotCombos", s.slotCombos);
+		ReadArray(j, "slotFirstKeys", s.slotFirstKeys);
 		ReadArray(j, "modifierKeys", s.modifierKeys);
 		ReadArray(j, "modifierEnabled", s.modifierEnabled);
 		ReadArray(j, "modifierToggle", s.modifierToggle);
@@ -415,7 +419,7 @@ namespace Config
 		case Page::kModifier3:
 			return "Modifier 3";
 		default:
-			return "?";
+			return IsWeaponBar(a_page) ? "Weapon bar" : "?";
 		}
 	}
 }
@@ -474,6 +478,7 @@ namespace Profiles
 		j["settings"] = Config::ToJson(Config::Get());
 		if (a_includeBindings) {
 			j["bindings"] = Bindings::ToJson();
+			j["weaponBars"] = Bindings::WeaponBarsToJson();
 		}
 		if (!Config::WriteJsonFile(Dir() / Util::FromUtf8(name + ".json"), j)) {
 			return false;
@@ -495,6 +500,9 @@ namespace Profiles
 		Config::Get() = loaded;
 		if (a_loadBindings && j->contains("bindings")) {
 			Bindings::FromJson((*j)["bindings"]);
+		}
+		if (a_loadBindings && j->contains("weaponBars")) {  // profiles from before 3.0 keep the character's weapon bars
+			Bindings::WeaponBarsFromJson((*j)["weaponBars"]);
 		}
 		Config::Save();
 		logs::info("Loaded profile '{}'", a_entry.name);

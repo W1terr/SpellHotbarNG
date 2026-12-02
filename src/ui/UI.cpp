@@ -45,6 +45,7 @@ namespace UI
 			SidebarPage{ "Bar Layout", RenderBarPage, {} },
 			SidebarPage{ "Icons", RenderIconsPage, {} },
 			SidebarPage{ "Spell Timing", RenderSpellTimingPage, {} },
+			SidebarPage{ "Specific Hotbar", RenderSpecificHotbarPage, {} },
 			SidebarPage{ "Profiles", RenderProfilesPage, {} },
 		};
 		std::atomic<bool> pageNamesOutdated{ false };

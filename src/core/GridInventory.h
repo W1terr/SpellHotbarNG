@@ -18,8 +18,15 @@ namespace GridInventory
 	// Offers the hotbar as Grid Inventory's extension. Call on kPostPostLoad (after the kPostLoad registrations).
 	void OfferExtension();
 
+	// Listens for Grid Inventory's host services (sent at kPostLoad). Call in SKSEPluginLoad.
+	void RegisterListener();
+
 	// Grid Inventory's window is open
 	bool MenuOpen();
+
+	// Grid Inventory's window shows another inventory too (a chest, a corpse, a merchant, a pickpocket target): it
+	// replaces the game's Container / Barter menus
+	bool PartnerOpen();
 
 	// The player's item under the mouse in Grid Inventory's window, nullptr if none (or the extension slot is taken)
 	RE::TESForm* Hovered();

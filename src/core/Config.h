@@ -16,6 +16,18 @@ enum class Page : int
 };
 inline constexpr int kPageCount = static_cast<int>(Page::kTotal);
 
+// Weapon bars (Specific Hotbar page) are pages too: Page(kWeaponBarPage + index). One takes the main bar's place
+// while its weapon (or kind of weapon) is equipped.
+inline constexpr int kWeaponBarPage = 16;
+
+inline bool IsExtraBar(Page a_page)
+{
+	const auto page = static_cast<int>(a_page);
+	return page >= static_cast<int>(Page::kModifier1) && page < kPageCount;
+}
+
+inline bool IsWeaponBar(Page a_page) { return static_cast<int>(a_page) >= kWeaponBarPage; }
+
 enum class Anchor : int
 {
 	kTopLeft = 0,
@@ -155,6 +167,9 @@ struct Settings
 
 	// keys
 	std::array<std::uint32_t, kMaxSlots>      slotKeys{ 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D };
+	// key combos for slots (for controllers): a slot with a first key only works while that key is held (LT + D-pad up)
+	bool                                      slotCombos{ false };
+	std::array<std::uint32_t, kMaxSlots>      slotFirstKeys{};  // 0 = the slot key alone
 	std::array<std::uint32_t, kModifierCount> modifierKeys{ 0x2A, 0x1D, 0x38 };
 	std::array<bool, kModifierCount>          modifierEnabled{ false, false, false };
 	std::array<bool, kModifierCount>          modifierToggle{ false, false, false };  // one press switches to the extra bar and back, instead of holding

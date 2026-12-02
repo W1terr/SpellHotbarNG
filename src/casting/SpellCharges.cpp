@@ -25,6 +25,17 @@ namespace SpellCharges
 
 		std::vector<Rule> rules;
 
+		struct ScriptRule
+		{
+			std::string        name;
+			RE::EffectSetting* activeEffect{ nullptr };
+			RE::BSFixedString  script;
+			RE::BSFixedString  onCast;
+			RE::BSFixedString  stopEvent;  // empty: none
+		};
+
+		std::vector<ScriptRule> scriptRules;
+
 		template <class T>
 		T* LookupForm(const std::string& a_plugin, const json& a_id)
 		{
@@ -55,19 +66,47 @@ namespace SpellCharges
 			}
 		}
 
-		// Whether the effect is on the player and its conditions currently pass, i.e. its script would get OnSpellCast.
-		// HasMagicEffect also finds effects switched off by their conditions: Ordinator's Vancian and blood magic effects
-		// sit on the same ability (charges left > 0 / <= 0), so both counted every cast.
-		bool IsEffectActive(RE::PlayerCharacter* a_player, const RE::EffectSetting* a_effect)
+		// The player's active effect of this base effect whose conditions currently pass (its script gets events), nullptr
+		// if none. HasMagicEffect also finds effects switched off by their conditions: Ordinator's Vancian and blood magic
+		// effects sit on the same ability (charges left > 0 / <= 0), so both counted every cast.
+		RE::ActiveEffect* ActiveEffectOf(RE::PlayerCharacter* a_player, const RE::EffectSetting* a_effect)
 		{
 			const auto list = a_player->AsMagicTarget()->GetActiveEffectList();
 			if (!list) {
-				return false;
+				return nullptr;
 			}
 			using Flag = RE::ActiveEffect::Flag;
-			return std::ranges::any_of(*list, [&](const RE::ActiveEffect* a_active) {
-				return a_active && a_active->GetBaseObject() == a_effect && a_active->flags.none(Flag::kInactive, Flag::kDispelled);
-			});
+			for (const auto active : *list) {
+				if (active && active->GetBaseObject() == a_effect && active->flags.none(Flag::kInactive, Flag::kDispelled)) {
+					return active;
+				}
+			}
+			return nullptr;
+		}
+
+		bool IsEffectActive(RE::PlayerCharacter* a_player, const RE::EffectSetting* a_effect)
+		{
+			return ActiveEffectOf(a_player, a_effect) != nullptr;
+		}
+
+		// Calls a function of the rule's script on the player's active effect (queued on the Papyrus VM)
+		void CallScript(RE::PlayerCharacter* a_player, const ScriptRule& a_rule, const RE::BSFixedString& a_function, RE::BSScript::IFunctionArguments* a_args)
+		{
+			std::unique_ptr<RE::BSScript::IFunctionArguments> args(a_args);
+			const auto                                        active = ActiveEffectOf(a_player, a_rule.activeEffect);
+			const auto                                        vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			const auto                                        policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!active || !policy) {
+				return;
+			}
+			const auto handle = policy->GetHandleForObject(RE::ActiveEffect::VMTYPEID, active);
+			if (handle == policy->EmptyHandle()) {
+				return;
+			}
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
+			if (!vm->DispatchMethodCall2(handle, a_rule.script, a_function, args.release(), callback)) {
+				logs::warn("Compatibility {}: couldn't call {}.{}", a_rule.name, a_rule.script.c_str(), a_function.c_str());
+			}
 		}
 
 		// one counted cast, like the perk's OnSpellCast: returns true if it interrupts
@@ -97,6 +136,7 @@ namespace SpellCharges
 	void Load()
 	{
 		rules.clear();
+		scriptRules.clear();
 		std::error_code ec;
 		const auto      dir = Config::DataDir() / "compat";
 		if (!std::filesystem::is_directory(dir, ec)) {
@@ -126,6 +166,20 @@ namespace SpellCharges
 					rule.healthDamagePerMissingCharge = LookupForm<RE::TESGlobal>(plugin, item.value("healthDamagePerMissingCharge", json()));
 					rules.push_back(std::move(rule));
 				}
+				for (const auto& item : j.value("castScripts", json::array())) {
+					const auto plugin = item.value("plugin", "");
+					ScriptRule rule{ .name = name };
+					rule.activeEffect = LookupForm<RE::EffectSetting>(plugin, item.value("activeEffect", json()));
+					rule.script = item.value("script", "");
+					rule.onCast = item.value("onCast", "");
+					rule.stopEvent = item.value("stopEvent", "");
+					if (!rule.activeEffect || rule.script.empty() || rule.onCast.empty()) {
+						logs::info("Compatibility {}: {} isn't loaded, skipped", name, plugin);
+						continue;
+					}
+					logs::info("Compatibility {}: hotbar casts call {}.{}", name, rule.script.c_str(), rule.onCast.c_str());
+					scriptRules.push_back(std::move(rule));
+				}
 			} catch (const std::exception& e) {
 				logs::error("Failed to read compatibility file {}: {}", Util::ToUtf8(entry.path()), e.what());
 			}
@@ -139,8 +193,13 @@ namespace SpellCharges
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto spell = a_spell ? a_spell->As<RE::SpellItem>() : nullptr;
-		if (rules.empty() || !player || !spell || spell->GetSpellType() != RE::MagicSystem::SpellType::kSpell) {
+		if ((rules.empty() && scriptRules.empty()) || !player || !spell || spell->GetSpellType() != RE::MagicSystem::SpellType::kSpell) {
 			return false;
+		}
+		for (const auto& rule : scriptRules) {
+			for (int i = 0; i < a_casts; ++i) {
+				CallScript(player, rule, rule.onCast, RE::MakeFunctionArguments(static_cast<RE::SpellItem*>(spell)));
+			}
 		}
 		bool interrupt = false;
 		for (const auto& rule : rules) {
@@ -153,5 +212,18 @@ namespace SpellCharges
 			logs::debug("Compatibility {}: {} left", rule.name, rule.counter->value);
 		}
 		return interrupt;
+	}
+
+	void OnHotbarChannelEnd(RE::MagicItem* a_spell)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (scriptRules.empty() || !player || !a_spell || !a_spell->Is(RE::FormType::Spell)) {
+			return;
+		}
+		for (const auto& rule : scriptRules) {
+			if (!rule.stopEvent.empty()) {
+				CallScript(player, rule, "OnAnimationEvent", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(player), RE::BSFixedString(rule.stopEvent)));
+			}
+		}
 	}
 }

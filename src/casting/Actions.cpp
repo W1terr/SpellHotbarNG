@@ -383,6 +383,58 @@ namespace Actions
 			return nullptr;
 		}
 
+		// The item data of the copy worn in that hand (right: ExtraWorn, left: ExtraWornLeft)
+		RE::ExtraDataList* WornList(const RE::TESBoundObject* a_object, bool a_left)
+		{
+			const auto entry = ChangesEntry(a_object);
+			if (entry && entry->extraLists) {
+				for (const auto list : *entry->extraLists) {
+					if (list && (a_left ? list->HasType<RE::ExtraWornLeft>() : list->HasType<RE::ExtraWorn>())) {
+						return list;
+					}
+				}
+			}
+			return nullptr;
+		}
+
+		// The item data to equip a copy that isn't worn yet with: an unworn copy's data (tempered, enchanted, ...), or
+		// nullptr for a plain copy (as the inventory does). nullopt: every owned copy is worn. Two copies of a weapon
+		// can only go in both hands like this: the first data found is the worn copy's, and equipping it moves it.
+		std::optional<RE::ExtraDataList*> UnwornCopy(RE::TESBoundObject* a_object)
+		{
+			const auto entry = ChangesEntry(a_object);
+			int        inLists = 0;
+			if (entry && entry->extraLists) {
+				for (const auto list : *entry->extraLists) {
+					if (!list) {
+						continue;
+					}
+					if (!list->HasType<RE::ExtraWorn>() && !list->HasType<RE::ExtraWornLeft>()) {
+						return list;
+					}
+					inLists += std::max<int>(1, list->GetCount());
+				}
+			}
+			if (ItemCount(a_object) > inLists) {
+				return nullptr;
+			}
+			return std::nullopt;
+		}
+
+		bool IsOneHanded(const RE::TESObjectWEAP* a_weapon)
+		{
+			using Type = RE::WEAPON_TYPE;
+			switch (a_weapon->GetWeaponType()) {
+			case Type::kTwoHandSword:
+			case Type::kTwoHandAxe:
+			case Type::kBow:
+			case Type::kCrossbow:
+				return false;
+			default:
+				return true;
+			}
+		}
+
 		// Time before the bar casts again: the rest of the release animation incl. its blend out (the next cast only
 		// starts once the hand is back)
 		void StartGcd(bool a_animated)
@@ -410,6 +462,9 @@ namespace Actions
 			StrangeRunes::Stop();
 			if (cast->fired) {
 				SpellTiming::StartCooldown(cast->item);
+			}
+			if (cast->fired && cast->channeling && !cast->scroll) {
+				SpellCharges::OnHotbarChannelEnd(cast->item);  // Path of Sorcery's Blood Mage stops its health drain
 			}
 			if (cast->dual) {
 				// not right away: spell cast events and effects of the cast may still be on their way
@@ -784,6 +839,18 @@ namespace Actions
 			}
 		}
 
+		// A misc item with a script (only those can be bound): "equipping" it like the inventory does runs its OnEquipped,
+		// the item itself isn't worn
+		void UseMisc(RE::TESObjectMISC* a_item)
+		{
+			if (ItemCount(a_item) <= 0) {
+				FailFeedback();
+				return;
+			}
+			logs::debug("Using {} [{:08X}]", a_item->GetName(), a_item->GetFormID());
+			RE::ActorEquipManager::GetSingleton()->EquipObject(Player(), a_item, FirstExtraList(a_item));
+		}
+
 		// Equip mode: a spell / scroll goes into the slot's hand (Auto = right, Both = both hands), a power / shout into the
 		// voice slot. Returns false for forms this doesn't handle (potions, weapons, ... work as always).
 		bool EquipMagic(RE::TESForm* a_form, Hand a_hand)
@@ -853,6 +920,26 @@ namespace Actions
 			return false;
 		}
 
+		// A one-handed weapon to one hand, or off it when it's there. A copy in the other hand stays there when another
+		// copy is owned (one in each hand); the only copy moves over.
+		void UseOneHanded(RE::TESObjectWEAP* a_weapon, bool a_left)
+		{
+			const auto player = Player();
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto slot = a_left ? LeftSlot() : RightSlot();
+			if (player->GetEquippedObject(a_left) == a_weapon) {
+				manager->UnequipObject(player, a_weapon, WornList(a_weapon, a_left), 1, slot);
+				return;
+			}
+			auto copy = UnwornCopy(a_weapon);
+			if (!copy) {
+				// it leaves the other hand first, right away: equipping it with data that still says worn there doesn't move it
+				manager->UnequipObject(player, a_weapon, WornList(a_weapon, !a_left), 1, a_left ? RightSlot() : LeftSlot(), false, false, false, true);
+				copy = UnwornCopy(a_weapon).value_or(nullptr);
+			}
+			manager->EquipObject(player, a_weapon, *copy, 1, slot);
+		}
+
 		void UseEquipment(RE::TESBoundObject* a_object, Hand a_hand)
 		{
 			const auto player = Player();
@@ -862,11 +949,12 @@ namespace Actions
 				return;
 			}
 
-			const RE::BGSEquipSlot* slot = nullptr;
-			if (a_object->Is(RE::FormType::Weapon)) {
-				slot = a_hand == Hand::kLeft ? LeftSlot() : RightSlot();
+			const auto weapon = a_object->As<RE::TESObjectWEAP>();
+			if (weapon && IsOneHanded(weapon)) {
+				UseOneHanded(weapon, a_hand == Hand::kLeft);
+				return;
 			}
-
+			const RE::BGSEquipSlot* slot = weapon ? RightSlot() : nullptr;
 			if (IsEquipped(a_object)) {
 				manager->UnequipObject(player, a_object, nullptr, 1, slot);
 			} else {
@@ -886,12 +974,13 @@ namespace Actions
 
 		std::vector<GearPiece> GearPieces(const SlotBinding& a_binding)
 		{
-			const auto             player = Player();
-			const auto             ids = Bindings::Items(a_binding);
-			std::vector<GearPiece> out;
+			const auto                                   player = Player();
+			const auto                                   ids = Bindings::Items(a_binding);
+			std::vector<GearPiece>                       out;
+			std::unordered_map<RE::TESBoundObject*, int> listed;  // a weapon twice (one per hand) needs two copies
 			for (std::size_t i = 0; player && i < ids.size(); ++i) {
 				const auto object = RE::TESForm::LookupByID<RE::TESBoundObject>(ids[i]);
-				if (!object || ItemCount(object) <= 0) {
+				if (!object || ItemCount(object) <= listed[object]++) {
 					continue;
 				}
 				if (object->Is(RE::FormType::Weapon)) {
@@ -915,21 +1004,36 @@ namespace Actions
 			const auto player = Player();
 			const auto manager = RE::ActorEquipManager::GetSingleton();
 			const bool allOn = std::ranges::all_of(pieces, &GearPiece::on);
+			// the set wants this weapon in the other hand too (the same weapon twice, one per hand)
+			const auto otherHandToo = [&](const GearPiece& a_piece) {
+				return std::ranges::any_of(pieces, [&](const GearPiece& a_other) {
+					return a_other.slot && a_other.object == a_piece.object && a_other.left != a_piece.left;
+				});
+			};
 			// a weapon in the other hand (hands swapped on the Bindings page) leaves that hand first, right away: its item
 			// data still says worn there, and equipping it with that data doesn't move it
 			if (!allOn) {
 				for (const auto& piece : pieces) {
-					if (piece.slot && !piece.on && player->GetEquippedObject(!piece.left) == piece.object) {
-						manager->UnequipObject(player, piece.object, nullptr, 1, piece.left ? RightSlot() : LeftSlot(), false, false, false, true);
+					if (piece.slot && !piece.on && player->GetEquippedObject(!piece.left) == piece.object && !otherHandToo(piece)) {
+						manager->UnequipObject(player, piece.object, WornList(piece.object, !piece.left), 1, piece.left ? RightSlot() : LeftSlot(), false, false, false, true);
 					}
 				}
 			}
 			bool sound = true;  // one equip sound for the set
 			for (const auto& piece : pieces) {
 				if (allOn) {
-					manager->UnequipObject(player, piece.object, nullptr, 1, piece.slot, true, false, sound);
+					const auto worn = piece.slot ? WornList(piece.object, piece.left) : nullptr;
+					manager->UnequipObject(player, piece.object, worn, 1, piece.slot, true, false, sound);
 				} else if (!piece.on) {
-					manager->EquipObject(player, piece.object, FirstExtraList(piece.object), 1, piece.slot, true, false, sound);
+					if (piece.slot) {
+						// a copy not worn yet; with the same weapon for both hands the first one goes on right away, so the
+						// second sees it as worn
+						const bool now = otherHandToo(piece);
+						const auto copy = UnwornCopy(piece.object).value_or(FirstExtraList(piece.object));
+						manager->EquipObject(player, piece.object, copy, 1, piece.slot, !now, false, sound, now);
+					} else {
+						manager->EquipObject(player, piece.object, FirstExtraList(piece.object), 1, piece.slot, true, false, sound);
+					}
 				} else {
 					continue;
 				}
@@ -1016,6 +1120,9 @@ namespace Actions
 			} else {
 				UseEquipment(form->As<RE::TESBoundObject>(), binding.hand);
 			}
+			break;
+		case RE::FormType::Misc:
+			UseMisc(form->As<RE::TESObjectMISC>());
 			break;
 		default:
 			break;

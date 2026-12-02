@@ -18,6 +18,10 @@ namespace Lang
 			{ "japanese", "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E (Japanese)", "Japanese" },
 			{ "chinese", "\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87 (Traditional Chinese)", "Chinese" },
 			{ "chinese_simplified", "\xE7\xAE\x80\xE4\xBD\x93\xE4\xB8\xAD\xE6\x96\x87 (Simplified Chinese)", "Chinese" },
+			{ "ukrainian", "\xD0\xA3\xD0\xBA\xD1\x80\xD0\xB0\xD1\x97\xD0\xBD\xD1\x81\xD1\x8C\xD0\xBA\xD0\xB0 (Ukrainian)", "Cyrillic" },
+			{ "portuguese_brazil", "Portugu\xC3\xAAs (Brasil)", nullptr },
+			{ "korean", "\xED\x95\x9C\xEA\xB5\xAD\xEC\x96\xB4 (Korean)", "Korean" },
+			{ "turkish", "T\xC3\xBCrk\xC3\xA7" "e (Turkish)", "Turkish" },
 		};
 
 		struct StringHash

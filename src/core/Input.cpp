@@ -21,8 +21,9 @@ namespace Input
 		// a slot key that went down while we handled it, so its release is swallowed as well
 		struct SlotState
 		{
-			bool down{ false };
-			Mode mode{ Mode::kNone };
+			bool          down{ false };
+			Mode          mode{ Mode::kNone };
+			std::uint32_t key{ 0 };  // the key that pressed it (with a key combo the first key may be let go first)
 		};
 
 		// slot keys, then the Oblivion style cast key and potion key
@@ -44,6 +45,10 @@ namespace Input
 		RE::TESForm* ReadMenuSelection();
 		bool                             menuBarKeyUsed{ false };  // the menu bar key's press opened / closed the bar: its release is ours too
 		std::uint32_t*                   captureTarget{ nullptr };
+
+		// key combos for slots
+		std::set<std::uint32_t> keysDown;           // every key held now
+		std::set<std::uint32_t> firstKeysSwallowed;  // first keys whose press was the hotbar's: their release too
 
 		// slot picking
 		bool          picking{ false };    // the hold key is held
@@ -194,7 +199,7 @@ namespace Input
 
 		Page PickedPage()
 		{
-			return pickedBar < 0 ? Page::kMain : static_cast<Page>(static_cast<int>(Page::kModifier1) + pickedBar);
+			return pickedBar < 0 ? Bindings::MainPage() : static_cast<Page>(static_cast<int>(Page::kModifier1) + pickedBar);
 		}
 
 		// next filled slot in a_dir (1 / -1) from a_from, wrapping; a_from itself if it's the only one, any slot if
@@ -252,7 +257,7 @@ namespace Input
 					}
 					picking = true;
 					const auto page = CurrentPage();  // starts on the bar in use
-					pickedBar = page == Page::kMain ? -1 : static_cast<int>(page) - static_cast<int>(Page::kModifier1);
+					pickedBar = IsExtraBar(page) ? static_cast<int>(page) - static_cast<int>(Page::kModifier1) : -1;
 					pickedSlot = NextFilled(std::clamp(pickedSlot, 0, std::max(0, settings.slotCount - 1)), 1, true);
 					lastHotbarKey = std::chrono::steady_clock::now();
 					return true;
@@ -307,7 +312,14 @@ namespace Input
 
 		constexpr int kNoSlot = -1;  // not a hotbar key (the pseudo slots are negative too)
 
-		// Slot of a key; the Oblivion style cast / potion keys give their pseudo slots
+		// The slot's key needs its first key held too (key combos for slots)
+		bool HasFirstKey(const Settings& a_settings, int a_slot)
+		{
+			return a_settings.slotCombos && a_settings.slotFirstKeys[a_slot] != Keys::kNone;
+		}
+
+		// Slot of a key; the Oblivion style cast / potion keys give their pseudo slots. A key combo whose first key is
+		// held wins over the same key alone (LT + D-pad up, D-pad up).
 		int FindSlot(std::uint32_t a_key)
 		{
 			const auto& settings = Config::Get();
@@ -320,11 +332,38 @@ namespace Input
 				}
 			}
 			for (int i = 0; i < settings.slotCount; ++i) {
-				if (settings.slotKeys[i] == a_key) {
+				if (settings.slotKeys[i] == a_key && HasFirstKey(settings, i) && keysDown.contains(settings.slotFirstKeys[i])) {
+					return i;
+				}
+			}
+			for (int i = 0; i < settings.slotCount; ++i) {
+				if (settings.slotKeys[i] == a_key && !HasFirstKey(settings, i)) {
 					return i;
 				}
 			}
 			return kNoSlot;
+		}
+
+		// The slot this key pressed and still holds, kNoSlot if none
+		int HeldSlotOf(std::uint32_t a_key)
+		{
+			for (int i = 0; i < kMaxSlots + 2; ++i) {
+				if (slotStates[i].down && slotStates[i].key == a_key) {
+					return i < kMaxSlots ? i : i == kMaxSlots ? kReadySpellSlot : kReadyPotionSlot;
+				}
+			}
+			return kNoSlot;
+		}
+
+		// The first key of a slot's key combo (and not a slot key by itself)
+		bool IsFirstKey(const Settings& a_settings, std::uint32_t a_key)
+		{
+			for (int i = 0; i < a_settings.slotCount; ++i) {
+				if (HasFirstKey(a_settings, i) && a_settings.slotFirstKeys[i] == a_key && a_settings.slotKeys[i] != Keys::kNone) {
+					return true;
+				}
+			}
+			return false;
 		}
 
 		// The Oblivion style cast / potion key bind to their pseudo slots
@@ -382,7 +421,7 @@ namespace Input
 		// A slot key press uses (or in a menu binds) the slot right away, on the page of the held modifier
 		void OnDown(int a_slot, std::uint32_t a_key, Mode a_mode)
 		{
-			StateOf(a_slot) = { true, a_mode };
+			StateOf(a_slot) = { true, a_mode, a_key };
 			lastHotbarKey = std::chrono::steady_clock::now();
 			if (!IsReadySlot(a_slot)) {
 				lastSlotKey = lastHotbarKey;
@@ -413,6 +452,12 @@ namespace Input
 
 		std::scoped_lock lock(Config::Lock());
 		auto&            settings = Config::Get();
+
+		if (button->IsPressed()) {
+			keysDown.insert(key);
+		} else {
+			keysDown.erase(key);
+		}
 
 		if (captureTarget) {
 			if (button->IsDown()) {
@@ -472,7 +517,28 @@ namespace Input
 			return true;
 		}
 
-		const auto slot = FindSlot(key);
+		// a key held / let go after its press used a slot stays that slot's, whatever is held now
+		auto slot = button->IsDown() ? kNoSlot : HeldSlotOf(key);
+		if (slot == kNoSlot) {
+			slot = FindSlot(key);
+		}
+
+		// The first key of a key combo: reaches the game, unless slot keys only use the hotbar (then both keys of the
+		// combo are the hotbar's) or a menu binds with it
+		if (slot == kNoSlot && IsFirstKey(settings, key)) {
+			if (button->IsDown()) {
+				const auto mode = CurrentMode();
+				if (mode == Mode::kBind || (settings.blockGameInput && MainBarUsable(mode))) {
+					firstKeysSwallowed.insert(key);
+				}
+			}
+			const bool ours = firstKeysSwallowed.contains(key);
+			if (!pressed) {
+				firstKeysSwallowed.erase(key);
+			}
+			return ours;
+		}
+
 		if (slot == kNoSlot) {
 			return false;
 		}
@@ -521,6 +587,8 @@ namespace Input
 		missedRelease(mainBarKeyDown, settings.mainBarKey);
 		missedRelease(mainBarModifierDown, settings.mainBarModifier);
 		missedRelease(picking, settings.pickKey);
+		// keyboard keys let go while the game had no focus (alt-tab)
+		std::erase_if(keysDown, [](std::uint32_t a_key) { return a_key < Keys::kMouseOffset && !KeyboardKeyDown(a_key); });
 	}
 
 	void Reset()
@@ -530,6 +598,8 @@ namespace Input
 		modifierDown.fill(false);
 		comboKeyDown.fill(false);
 		comboUsed.fill(false);
+		keysDown.clear();
+		firstKeysSwallowed.clear();
 		switchedBar = -1;
 		mainBarOpen = false;
 		mainBarKeyDown = false;
@@ -580,7 +650,8 @@ namespace Input
 			return PickedPage();
 		}
 		const auto bar = HeldBar().or_else(SwitchedBar);
-		return bar ? static_cast<Page>(static_cast<int>(Page::kModifier1) + *bar) : Page::kMain;
+		// the main bar's place: a weapon bar while its weapon is equipped
+		return bar ? static_cast<Page>(static_cast<int>(Page::kModifier1) + *bar) : Bindings::MainPage();
 	}
 
 	std::optional<int> PickedSlot()
@@ -622,7 +693,9 @@ namespace Input
 			return false;
 		}
 		// Favorites menu only with "Bind in the Favorites menu": otherwise its number keys set the game's own hotkeys
-		const bool open = ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) || GridInventory::MenuOpen() ||
+		// (Grid Inventory's window also replaces looting / bartering: not a bind menu then, the bar stays hidden there)
+		const bool open = ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) ||
+		                  (GridInventory::MenuOpen() && !GridInventory::PartnerOpen()) ||
 		                  (Config::Get().bindInFavorites && ui->IsMenuOpen(RE::FavoritesMenu::MENU_NAME));
 		if (!open) {
 			menuBarOpen = false;  // opened with the menu bar key: closed again for the next time

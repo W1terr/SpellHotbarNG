@@ -16,6 +16,8 @@
 #undef GetObject
 #undef PlaySound
 
+struct WeaponBar;  // core/Bindings.h
+
 namespace UI
 {
 	using namespace ImGuiMCP;
@@ -26,7 +28,11 @@ namespace UI
 	void __stdcall RenderBindingsPage();
 	void __stdcall RenderIconsPage();
 	void __stdcall RenderSpellTimingPage();
+	void __stdcall RenderSpecificHotbarPage();
 	void __stdcall RenderProfilesPage();
+
+	// A weapon bar's name: its weapon's, or its kind's (translated). Render thread only.
+	std::string WeaponBarName(const WeaponBar& a_bar);
 
 	// Texture of an icon atlas, loaded on first use (nullptr if it failed)
 	ImTextureID AtlasTexture(int a_atlas);
