@@ -109,7 +109,7 @@ namespace Actions
 				return reason;
 			}
 			if (Util::InScene()) {
-				return "in an OStim scene";
+				return "in an OStim / SexLab scene";
 			}
 			const auto state = player->AsActorState();
 			if (state->IsSwimming()) {

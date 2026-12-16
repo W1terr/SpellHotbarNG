@@ -189,7 +189,12 @@ namespace Util
 
 	namespace
 	{
-		std::vector<RE::TESFaction*> sceneFactions;
+		struct SceneFaction
+		{
+			RE::TESFaction* faction;
+			std::int32_t    minRank;  // the faction rank from which the actor is in a scene
+		};
+		std::vector<SceneFaction> sceneFactions;
 	}
 
 	void LoadSceneFactions()
@@ -198,15 +203,20 @@ namespace Util
 		{
 			std::string_view plugin;
 			RE::FormID       id;
+			std::int32_t     minRank;
 		};
 		static constexpr Entry kFactions[]{
-			{ "OStim.esp"sv, 0xD93 },  // OStimExcitementFaction: added at scene start, removed at scene end (OStim NG)
+			// OStimExcitementFaction (OStim NG): joined at rank 0 at scene start, left at scene end
+			{ "OStim.esp"sv, 0xD93, 0 },
+			// SexLabAnimatingFaction (SexLab, SexLab P+): rank 1 while animating, 2 while walking into place; a
+			// finished scene leaves the actor in it at rank 0
+			{ "SexLab.esm"sv, 0xE50F, 1 },
 		};
 		sceneFactions.clear();
 		const auto dataHandler = RE::TESDataHandler::GetSingleton();
-		for (const auto& [plugin, id] : kFactions) {
+		for (const auto& [plugin, id, minRank] : kFactions) {
 			if (const auto faction = dataHandler ? dataHandler->LookupForm<RE::TESFaction>(id, plugin) : nullptr) {
-				sceneFactions.push_back(faction);
+				sceneFactions.push_back({ faction, minRank });
 				logs::info("Hotbar off during {} scenes", plugin);
 			}
 		}
@@ -215,10 +225,12 @@ namespace Util
 	bool InScene()
 	{
 		if (sceneFactions.empty()) {
-			return false;  // OStim not installed
+			return false;  // no scene framework installed
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
-		return player && std::ranges::any_of(sceneFactions, [&](const auto a_faction) { return player->IsInFaction(a_faction); });
+		return player && std::ranges::any_of(sceneFactions, [&](const SceneFaction& a_scene) {
+			return player->GetFactionRank(a_scene.faction, true) >= a_scene.minRank;
+		});
 	}
 
 	const char* Incapacitated()

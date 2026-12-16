@@ -41,8 +41,8 @@ namespace Util
 	// The player rides a horse (or a dragon), also while getting on / off: the hotbar is off meanwhile
 	bool OnMount();
 
-	// The player is in an OStim scene (OStim puts everyone in a scene into its excitement faction; the scene's menu
-	// needs the keys). Looked up once at kDataLoaded.
+	// The player is in an OStim / SexLab scene (both put everyone in a scene into a faction of theirs; the scene's
+	// controls need the keys). The factions are looked up once at kDataLoaded.
 	void LoadSceneFactions();
 	bool InScene();
 
@@ -50,7 +50,8 @@ namespace Util
 	// restrained / dying), paralyzed, knocked down / ragdolled / getting up, in a kill move
 	const char* Incapacitated();
 
-	// A beast form without bar casting, riding, an OStim scene or incapacitated: hotbar keys go to the game and magic
-	// can't be used; the bar stays in view (hidden in scenes, Hud). Binding in menus stays possible while riding.
+	// A beast form without bar casting, riding, an OStim / SexLab scene or incapacitated: hotbar keys go to the game
+	// and magic can't be used; the bar stays in view (hidden in scenes, Hud). Binding in menus stays possible while
+	// riding.
 	bool HotbarOff();
 }
