@@ -12,6 +12,7 @@
 #include "core/GridInventory.h"
 #include "core/ItemFamilies.h"
 #include "core/Input.h"
+#include "core/Util.h"
 #include "ui/Icons.h"
 #include "ui/ItemIcons.h"
 #include "ui/UI.h"
@@ -60,6 +61,7 @@ namespace
 				SpellTiming::Load();
 				SpellTiming::LoadCompat();
 				ItemFamilies::Build();
+				Util::LoadSceneFactions();
 			}
 			ItemIcons::Register();
 			if (!UI::Register()) {

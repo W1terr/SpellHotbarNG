@@ -187,8 +187,73 @@ namespace Util
 		return player && player->IsOnMount();
 	}
 
+	namespace
+	{
+		std::vector<RE::TESFaction*> sceneFactions;
+	}
+
+	void LoadSceneFactions()
+	{
+		struct Entry
+		{
+			std::string_view plugin;
+			RE::FormID       id;
+		};
+		static constexpr Entry kFactions[]{
+			{ "OStim.esp"sv, 0xD93 },  // OStimExcitementFaction: added at scene start, removed at scene end (OStim NG)
+		};
+		sceneFactions.clear();
+		const auto dataHandler = RE::TESDataHandler::GetSingleton();
+		for (const auto& [plugin, id] : kFactions) {
+			if (const auto faction = dataHandler ? dataHandler->LookupForm<RE::TESFaction>(id, plugin) : nullptr) {
+				sceneFactions.push_back(faction);
+				logs::info("Hotbar off during {} scenes", plugin);
+			}
+		}
+	}
+
+	bool InScene()
+	{
+		if (sceneFactions.empty()) {
+			return false;  // OStim not installed
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		return player && std::ranges::any_of(sceneFactions, [&](const auto a_faction) { return player->IsInFaction(a_faction); });
+	}
+
+	const char* Incapacitated()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return nullptr;
+		}
+		const auto state = player->AsActorState();
+		switch (state->GetLifeState()) {
+		case RE::ACTOR_LIFE_STATE::kBleedout:
+		case RE::ACTOR_LIFE_STATE::kEssentialDown:
+		case RE::ACTOR_LIFE_STATE::kUnconcious:
+		case RE::ACTOR_LIFE_STATE::kRestrained:
+		case RE::ACTOR_LIFE_STATE::kDying:
+		case RE::ACTOR_LIFE_STATE::kDead:
+			return "bleeding out / down";
+		default:
+			break;
+		}
+		if (player->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kParalyzed) ||
+			player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kParalysis) > 0.0f) {
+			return "paralyzed";
+		}
+		if (state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal || player->IsInRagdollState()) {
+			return "knocked down";
+		}
+		if (player->IsInKillMove()) {
+			return "in a kill move";
+		}
+		return nullptr;
+	}
+
 	bool HotbarOff()
 	{
-		return HotbarOffInBeastForm() || OnMount();
+		return HotbarOffInBeastForm() || OnMount() || InScene() || Incapacitated();
 	}
 }

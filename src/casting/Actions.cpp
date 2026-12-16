@@ -78,6 +78,7 @@ namespace Actions
 		bool                  retrying{ false };  // Update is trying a queued press again (logged once, at the press)
 		float                 dualStateClear{ -1.0f };  // seconds until the actor's dual casting state is cleared (< 0: nothing to clear)
 		float                 airTime{ 0.0f };    // how long the player has been in the air
+		bool                  handsCheckedAfterLoad{ true };  // false from a save load until StopLoadedHandCasts ran
 
 		using Util::Player;
 
@@ -103,6 +104,12 @@ namespace Actions
 			}
 			if (Util::OnMount()) {
 				return "riding";
+			}
+			if (const auto reason = Util::Incapacitated()) {
+				return reason;
+			}
+			if (Util::InScene()) {
+				return "in an OStim scene";
 			}
 			const auto state = player->AsActorState();
 			if (state->IsSwimming()) {
@@ -515,6 +522,41 @@ namespace Actions
 			}
 			EndCast();
 			StartGcd(animated);
+		}
+
+		// After a save is loaded. The game saves what each hand is casting along with the save, and a cast that was
+		// never properly ended (a concentration spell whose caster missed its stop, e.g. when the spell's own scripts
+		// interrupt the caster at the same time) comes back with every load, its loop sound playing on the
+		// character for good. Right after a load no key is held and no cast of this session runs yet, so a hand
+		// that is still charging / casting can only be such a leftover: it is interrupted like the game interrupts a
+		// cast (no magicka spent or refunded). Hands at rest or already being interrupted are left alone.
+		void StopLoadedHandCasts()
+		{
+			using State = RE::MagicCaster::State;
+			const auto player = Player();
+			bool       stopped = false;
+			for (const auto source : { Source::kLeftHand, Source::kRightHand }) {
+				const auto caster = player->GetMagicCaster(source);
+				if (!caster) {
+					continue;
+				}
+				const auto state = caster->state.get();
+				if (state == State::kNone || state == State::kUnk08 || state == State::kUnk09) {
+					continue;
+				}
+				const auto spell = caster->currentSpell;
+				caster->InterruptCast(false);
+				if (caster->GetIsDualCasting()) {
+					caster->SetDualCasting(false);
+				}
+				stopped = true;
+				logs::info("Save loaded with the {} hand still casting {} (state {}): stopped it (state now {})",
+					source == Source::kLeftHand ? "left" : "right", spell ? spell->GetName() : "nothing",
+					static_cast<int>(state), static_cast<int>(caster->state.get()));
+			}
+			if (stopped) {
+				SetActorDualCasting(false);
+			}
 		}
 
 		// Fires the spell. Returns false if it failed (no magicka, bad target location).
@@ -1151,6 +1193,16 @@ namespace Actions
 		} else {
 			airTime = 0.0f;
 		}
+		// the first game frame after a save load that has the character in the world (before the hotbar's own
+		// casting below; a cast already running, which can't really happen this early, is never touched)
+		if (!handsCheckedAfterLoad) {
+			if (const auto player = Player(); player && player->Get3D()) {
+				handsCheckedAfterLoad = true;
+				if (!CurrentCast()) {
+					StopLoadedHandCasts();
+				}
+			}
+		}
 		if (dualStateClear >= 0.0f) {
 			dualStateClear -= a_delta;
 			if (dualStateClear < 0.0f) {
@@ -1271,6 +1323,7 @@ namespace Actions
 		queued.reset();
 		cast.reset();
 		dualStateClear = -1.0f;
+		handsCheckedAfterLoad = false;
 		gcdRemaining = gcdTotal = 0.0f;
 		potionRemaining = potionTotal = 0.0f;
 	}

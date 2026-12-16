@@ -41,7 +41,16 @@ namespace Util
 	// The player rides a horse (or a dragon), also while getting on / off: the hotbar is off meanwhile
 	bool OnMount();
 
-	// A beast form without bar casting, or riding: hotbar keys go to the game and magic can't be used; the bar stays in
-	// view. Binding in menus stays possible while riding.
+	// The player is in an OStim scene (OStim puts everyone in a scene into its excitement faction; the scene's menu
+	// needs the keys). Looked up once at kDataLoaded.
+	void LoadSceneFactions();
+	bool InScene();
+
+	// Why the player can't do anything now, nullptr if they can: bleeding out (also essential down / unconscious /
+	// restrained / dying), paralyzed, knocked down / ragdolled / getting up, in a kill move
+	const char* Incapacitated();
+
+	// A beast form without bar casting, riding, an OStim scene or incapacitated: hotbar keys go to the game and magic
+	// can't be used; the bar stays in view (hidden in scenes, Hud). Binding in menus stays possible while riding.
 	bool HotbarOff();
 }

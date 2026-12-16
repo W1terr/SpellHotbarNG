@@ -395,7 +395,7 @@ namespace UI
 				// (the Tween menu on Tab and the skills menu hide the game's HUD; unpaused with Skyrim Souls)
 				if (MenuOpen(RE::DialogueMenu::MENU_NAME) || MenuOpen(RE::MapMenu::MENU_NAME) || MenuOpen(RE::LockpickingMenu::MENU_NAME) ||
 					MenuOpen(RE::Console::MENU_NAME) || MenuOpen(RE::FavoritesMenu::MENU_NAME) || MenuOpen(RE::CraftingMenu::MENU_NAME) ||
-					MenuOpen(RE::TweenMenu::MENU_NAME) || MenuOpen(RE::StatsMenu::MENU_NAME)) {
+					MenuOpen(RE::TweenMenu::MENU_NAME) || MenuOpen(RE::StatsMenu::MENU_NAME) || Util::InScene()) {
 					return std::nullopt;
 				}
 

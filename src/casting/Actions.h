@@ -14,7 +14,7 @@ namespace Actions
 	// Game time tick, runs on the main thread from PlayerCharacter::Update
 	void Update(float a_delta);
 
-	// Drops casts / cooldowns, e.g. on load
+	// Drops casts / cooldowns, e.g. on load (the first frame after it also stops hand casts the save brought back)
 	void Reset();
 
 	// HUD queries

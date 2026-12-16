@@ -16,7 +16,7 @@ import build_icons as icons
 import paths
 import patches
 
-VERSION = "3.0"
+VERSION = "3.1"
 ROOT = Path(__file__).parent.parent
 BUILD = paths.PLUGIN_BUILD
 STAGING = icons.OUT
